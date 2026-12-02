@@ -74,12 +74,12 @@ For detailed instructions, see the [Setup Guide](docs/SETUP.md).
 
 ## Platform Support
 
-| Environment | Screen Capture | Window Detection | Floating Overlay |
-|---|---|---|---|
-| Linux / Wayland | Desktop portal + PipeWire | Timed sampling; native window titles unavailable | Requires XWayland |
-| Linux / X11 | Primary display after explicit consent | `xprop`, with timed fallback | X11 |
-| Pure Wayland without XWayland | Not fully supported | — | Not implemented |
-| macOS | Legacy capture code retained | Legacy AppleScript adapter | Not tested |
+| Environment                   | Screen Capture                         | Window Detection                                 | Floating Overlay  |
+| ----------------------------- | -------------------------------------- | ------------------------------------------------ | ----------------- |
+| Linux / Wayland               | Desktop portal + PipeWire              | Timed sampling; native window titles unavailable | Requires XWayland |
+| Linux / X11                   | Primary display after explicit consent | `xprop`, with timed fallback                     | X11               |
+| Pure Wayland without XWayland | Not fully supported                    | —                                                | Not implemented   |
+| macOS                         | Legacy capture code retained           | Legacy AppleScript adapter                       | Not tested        |
 
 Desktop compatibility is still being evaluated. When reporting issues, include your Linux distribution, desktop environment, and session type.
 
@@ -136,6 +136,19 @@ Wisp is designed to keep screen analysis local.
 - The 30-minute observation window does not delete older records from the Temporal database.
 
 Read the [Security Policy](SECURITY.md) and [Setup Guide](docs/SETUP.md#privacy-and-local-boundaries) before enabling live screen assistance.
+
+## What I Learned
+
+- **Wayland portal vs. X11 screen capture trade-offs:** Supporting Linux desktops meant navigating two very different display models. On Wayland, `xdg-desktop-portal` and PipeWire (`ui/capture.cjs`, `ui/capture-renderer.js`) enforce compositor-level consent with a native screen chooser and keep frames in memory, preventing silent background capture—but Wayland exposes no universal API for active native window titles, forcing a generic label and 45-second timed sampling (`src/linux.ts`), while the floating overlay still relies on X11/XWayland for cursor polling and click-through hit testing (`ui/main.cjs`). On X11, `xprop` gives active `WM_CLASS` and window-title metadata every five seconds so window switches trigger immediate vision sampling, and Electron's `desktopCapturer` grabs the primary display after the user clicks **Choose a screen**, trading Wayland's compositor isolation for simpler window introspection.
+- **Privacy by architecture (explicit consent, no autostart capture, local inference only):**
+  - **Explicit consent:** Live vision requires both `PAPERCLIP_CAPTURE=1` (off by default in `.env.example`) and an active, user-started screen-sharing window. Cancelling the chooser (`NotAllowedError` / `AbortError`) returns cleanly to idle, and closing or stopping the window immediately stops the `MediaStream` tracks with no silent permission persistence across restarts.
+  - **No autostart capture:** Models, dependencies, and `systemd` user units (`scripts/systemd.mjs`) are never installed or enabled automatically, and even under `systemd` supervision screen sharing stays off until explicitly started.
+  - **Local inference only:** `src/activities.ts` restricts `OLLAMA_URL` to loopback HTTP (`127.0.0.1`, `localhost`, `[::1]`), frames cross an authenticated loopback bridge (`127.0.0.1:47832` with a `0600` bearer token in `.runtime/capture-token`), and capture + inference stay inside the single `observe` activity so raw screenshot bytes never enter Temporal workflow history.
+
+### Performance Notes
+
+- **Vision inference latency:** Pending local vision-model benchmark on `11th Gen Intel(R) Core(TM) i3-1115G4 @ 3.00GHz` with `gemma4:e2b` (default `VISION_MODEL`; no vision-capable Ollama model is installed locally yet, and `describeScreen` enforces a 30s request timeout).
+- **Memory footprint:** ~143 MB RSS for the Node.js worker runtime (`@temporalio/worker` + compiled `workflows`, `activities`, and `telemetry` modules loaded) using the default glibc allocator (`libc.so.6`), plus ~32 MB RSS for an idle `ollama serve` daemon before loading model weights.
 
 ## Development
 
